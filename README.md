@@ -1,12 +1,6 @@
 # Tickets MPAZ
 
-## Descripción del proyecto
-
-Tickets MPAZ es una aplicación móvil desarrollada en Android Studio para la Escuela Escritora Marcela Paz.
-
-Su objetivo es proporcionar una plataforma sencilla para el registro e inicio de sesión de funcionarios, la edición de datos de usuario y la gestión local de documentos PDF y Word.
-
-El proyecto corresponde a la Evaluación Nota 2 de la asignatura Desarrollo de Aplicaciones Móviles de Duoc UC.
+Aplicación móvil desarrollada en Android Studio para la **Escuela Escritora Marcela Paz** (asignatura *Desarrollo de Aplicaciones Móviles* — Duoc UC) orientada a la gestión de solicitudes de mantención (tickets) con fotografía adjunta, roles de usuario y conexión a APIs REST en Render con base de datos en NeonDB.
 
 ## Integrantes
 
@@ -15,100 +9,116 @@ El proyecto corresponde a la Evaluación Nota 2 de la asignatura Desarrollo de A
 
 ## Tecnologías utilizadas
 
-- **Lenguaje:** Kotlin.
-- **Entorno de desarrollo:** Android Studio.
-- **Interfaz gráfica:** Jetpack Compose y Material 3.
-- **Base de datos:** Room SQLite.
-- **Navegación:** Activities, Intent, TopAppBar y BottomAppBar.
-- **Almacenamiento de documentos:** almacenamiento local de Android.
-- **Recursos nativos:** selector de archivos de Android y FileProvider.
-- **Animaciones:** transiciones de deslizamiento mediante archivos XML.
+- **Lenguaje:** Kotlin
+- **Interfaz gráfica:** Jetpack Compose y Material 3
+- **Consumo de APIs:** Retrofit 2, Gson y OkHttp (APIs en Render + ImgBB)
+- **Carga de imágenes:** Coil Compose (`io.coil-kt:coil-compose`)
+- **Cámara y archivos temporales:** `ActivityResultContracts.TakePicture` y `FileProvider`
 
-## Funcionalidades implementadas
+---
 
-### 1. Pantalla de bienvenida
+## Documentación del Código
 
-- Presentación inicial de la aplicación.
-- Acceso a registro de usuarios.
-- Acceso a inicio de sesión.
+### 1. Entrada y Autenticación
 
-### 2. Registro de usuarios
+#### `MainActivity.kt`
+- **`MainActivity.onCreate`**: Punto de inicio de la app. Habilita el modo pantalla completa (edge-to-edge) y carga `PantallaBienvenida`.
+- **`PantallaBienvenida`**: Pantalla inicial con el título del sistema y dos botones de navegación: **Iniciar sesión** (abre `LoginActivity`) y **Registrarse** (abre `RegistroActivity`).
 
-- Formulario para registrar funcionarios.
-- Validación de campos obligatorios.
-- Validación de correo electrónico.
-- Validación y confirmación de contraseña.
-- Almacenamiento local mediante Room SQLite.
-- Protección de contraseñas mediante hash y sal.
+#### `RegistroActivity.kt`
+- **`RegistroActivity.onCreate`**: Muestra el formulario de registro dentro de un `Scaffold` y cierra la pantalla al volver.
+- **`PantallaRegistro`**: Formulario de creación de cuenta (nombre, correo, contraseña y confirmación).
+  - **Bloque de validaciones**: Verifica campos vacíos, longitudes permitidas, formato de correo y coincidencia de contraseñas.
+  - **Bloque `ejecutarRegistro`**: Consulta `getUsuarios()` para comprobar que el correo no exista y registra al usuario con `crearUsuario()`, asignándole siempre `rolId = 1` (usuario normal).
 
-### 3. Inicio de sesión
+#### `LoginActivity.kt`
+- **`LoginActivity.onCreate`**: Muestra `PantallaLogin`. Cuando el inicio de sesión es exitoso, abre `HomeActivity` enviando `usuarioId`, `nombre` y `rolId`.
+- **`PantallaLogin`**: Formulario de acceso con correo y contraseña.
+  - **Bloque `ejecutarLogin`**: Obtiene la lista de usuarios desde la API (`getUsuarios()`), busca el correo ingresado, valida la contraseña y pasa los datos a `HomeActivity` (si `rolId` es nulo, usa `1` por defecto).
 
-- Acceso mediante correo electrónico y contraseña.
-- Verificación de credenciales.
-- Consulta de usuarios registrados en Room.
-- Acceso a la pantalla principal.
+---
 
-### 4. Pantalla principal
+### 2. Pantalla Principal, Tickets y Perfil
 
-- Mensaje de bienvenida al usuario.
-- Menú de navegación superior con TopAppBar.
-- Barra de navegación inferior con BottomAppBar.
-- Acceso a edición de perfil y documentos.
-- Opción para cerrar sesión.
+#### `HomeActivity.kt`
+- **`HomeActivity.onCreate`**: Recibe `nombre`, `usuarioId` y `rolId` desde el `Intent`. Configura `PantallaPrincipal` y la acción de cerrar sesión (limpia el historial y vuelve a `MainActivity`).
+- **`PantallaPrincipal`**: Contenedor principal de la app:
+  - **Barra superior (`TopAppBar`)**: Título y menú de 3 puntos con la opción **Cerrar sesión**.
+  - **Barra inferior (`BottomAppBar`)**: Accesos directos a **Inicio** y **Perfil** (`PerfilActivity`, esperando resultado para actualizar el nombre mostrado).
+  - **Pestañas (`TabRow`)**: Alterna entre la lista de tickets (**Tickets** / **Mis Tickets**) y **Crear Ticket**.
+- **`SeccionListaTickets`**: Administra el listado según el rol (`esAdmin = rolId == 2`):
+  - **Bloque `cargarTickets`**: Si es administrador, trae todos los tickets (`getTickets()`); si es usuario normal, trae solo los suyos (`getTicketsPorUsuario(usuarioId)`).
+  - **Bloque de filtros (solo admin)**: Chips para filtrar por *Todos*, *No revisado*, *Revisado*, *En proceso* y *Resuelto*.
+  - **Navegación a detalle**: Al tocar un ticket abre `SeccionDetalleTicket` y actualiza la lista al regresar.
+- **`ItemTicket`**: Tarjeta resumida de un ticket (título, descripción corta, ubicación, prioridad y estado). Todos pueden pulsar **Ver detalle**; los administradores ven además **Prioridad** (diálogo rápido) y **Eliminar**.
+- **`SeccionCrearTicket`**: Formulario para crear una nueva solicitud:
+  - **Bloque `camaraLauncher`**: Abre la cámara, procesa la foto con `prepararFotoParaSubida()` y la sube a ImgBB (`subirImagen()`), guardando la URL resultante.
+  - **Bloque de envío**: Valida los campos, registra primero la imagen en `POST /api/imagenes` (`crearImagen()`) para obtener `imagen_id` y luego crea el ticket en `POST /api/tickets` (`crearTicket()`) con estado inicial `"no revisado"` y prioridad `0`.
 
-### 5. Edición de datos de usuario
+#### `DetalleTicket.kt`
+- **`ESTADOS_TICKET`**: Lista fija con los 4 estados válidos: `"no revisado"`, `"revisado"`, `"en proceso"` y `"resuelto"`.
+- **`formatearEstadoTicket` / `formatearPrioridadTicket`**: Convierten los valores recibidos de la API a textos legibles en la interfaz.
+- **`SeccionDetalleTicket`**: Pantalla de detalle completo de un ticket (título, estado, prioridad, ubicación, descripción completa e imagen).
+  - **Bloque carga de imagen (`LaunchedEffect`)**: Consulta `getImagen(imagenId)` y muestra la fotografía mediante Coil (`SubcomposeAsyncImage`).
+  - **Bloque cambio automático a revisado (`LaunchedEffect`)**: Si entra un administrador y el ticket está en `"no revisado"`, llama automáticamente a `actualizarTicket()` para pasarlo a `"revisado"`.
+  - **Bloque gestión de administrador (solo `esAdmin`)**: Permite seleccionar cualquiera de los 4 estados y prioridades (`0` a `3`) y guardar en la API con `actualizarTicket()`. Los usuarios normales ven el ticket en modo solo lectura.
 
-- Visualización de los datos del funcionario.
-- Modificación de nombre y cargo.
-- Validación de campos.
-- Actualización de información en Room SQLite.
+#### `PerfilActivity.kt`
+- **`PerfilActivity.onCreate`**: Recibe `usuarioId`, abre `PantallaPerfil` y devuelve el nuevo nombre a `HomeActivity` al guardar.
+- **`PantallaPerfil`**:
+  - **Bloque `cargarPerfil`**: Obtiene los datos actuales del usuario desde `getUsuario(usuarioId)`.
+  - **Bloque de actualización**: Valida el nombre (el correo es solo informativo) y guarda los cambios en la API con `actualizarUsuario()`.
 
-### 6. Gestión de documentos
+---
 
-- Selección de documentos PDF, DOC y DOCX.
-- Guardado de documentos en el almacenamiento local.
-- Visualización de documentos guardados.
-- Apertura de archivos mediante aplicaciones compatibles.
-- Eliminación de documentos con confirmación.
+### 3. Manejo de Fotografías
 
-### 7. Animaciones
+#### `AlmacenamientoFotos.kt`
+- **`FotoCapturada`**: Modelo auxiliar que agrupa el archivo JPEG final y el `Bitmap` para vista previa.
+- **`crearArchivoFotoTemporal`**: Crea un archivo temporal en `cacheDir/fotos_tickets/` y genera su `Uri` mediante `FileProvider` para que la cámara guarde la foto.
+- **`prepararFotoParaSubida`**: Reduce la resolución si la imagen supera los 1600 px, corrige la rotación y la comprime en JPEG al 85%.
+- **`rotarSegunExif`**: Lee los metadatos EXIF del archivo y gira el `Bitmap` si la cámara guardó la foto rotada.
 
-- Animaciones de transición entre actividades.
-- Efectos de deslizamiento al abrir y cerrar pantallas.
+---
 
-## Requisitos para ejecutar
+### 4. Capa de Red (`network/`)
 
-- Android Studio instalado.
-- SDK de Android configurado.
-- Dispositivo Android con versión 7.0 o superior.
-- Git instalado para trabajar con el repositorio.
+#### `RetrofitClient.kt`
+- **Configuración HTTP**: Define un `OkHttpClient` único con timeout de 60 segundos (pensado para arranques en frío de Render) y registro de peticiones (`HttpLoggingInterceptor`).
+- **`getUsuariosApiService`**: Cliente Retrofit apuntando a `https://api-mpaz.onrender.com/` (usuarios y roles).
+- **`getTicketsApiService`**: Cliente Retrofit apuntando a `https://api-mpaz-1.onrender.com/` (tickets e imágenes).
+- **`getImgBbApiService`**: Cliente Retrofit apuntando a `https://api.imgbb.com/` (subida de imágenes).
 
-## Pasos para ejecutar el proyecto
+#### `ApiModels.kt`
+- **`RolDTO` / `UsuarioDTO`**: Estructuras JSON para roles y usuarios.
+- **`ImagenDTO` / `TicketDTO`**: Estructuras JSON para imágenes y tickets (estado inicial `"no revisado"` y prioridad inicial `0`).
+- **`ImgBbResponseDTO` / `ImgBbDataDTO`**: Respuesta de la API de ImgBB con la URL pública de la imagen subida.
 
-1. Descargar o clonar el repositorio desde GitHub.
-2. Abrir Android Studio.
-3. Seleccionar **Open** y abrir la carpeta del proyecto Tickets.
-4. Esperar a que Gradle sincronice las dependencias.
-5. Conectar un dispositivo Android mediante USB o seleccionar un emulador.
-6. Habilitar la depuración USB si se utiliza un dispositivo físico.
-7. Seleccionar la configuración **app** en Android Studio.
-8. Presionar **Run** para compilar e instalar la aplicación.
-9. Abrir Tickets MPAZ en el dispositivo.
+#### `UsuariosApiService.kt`
+- Define las operaciones REST (`GET`, `POST`, `PUT`, `DELETE`) para `api/roles` y `api/usuarios`.
 
-## Almacenamiento de información
+#### `TicketsApiService.kt`
+- Define las operaciones REST para `api/imagenes` y `api/tickets`, incluyendo `getTicketsPorUsuario` (`GET api/tickets/usuario/{usuarioId}`).
 
-La aplicación utiliza Room SQLite para almacenar los usuarios registrados.
+#### `ImgBbApiService.kt`
+- **`subirImagen`**: Envía una imagen en formato multipart (`POST 1/upload`) usando la API key configurada en `local.properties`.
 
-Los documentos se guardan en el almacenamiento privado de la aplicación y pueden consultarse o eliminarse desde la pantalla de documentos.
+---
 
-No se requiere un servidor externo para el funcionamiento de estas características.
+### 5. Tema y Archivos Auxiliares
 
-## Estado del proyecto
+#### `ui/theme/` (`Color.kt`, `Theme.kt`, `Type.kt`)
+- Define la paleta de colores, la tipografía base y el composable `TicketsTheme` con soporte para modo claro/oscuro y colores dinámicos en Android 12+.
 
-Las funcionalidades descritas se han implementado como parte de la Nota 2. Se encuentran pendientes las pruebas completas de compilación y funcionamiento en un dispositivo Android.
+#### Archivos de versiones anteriores (sin uso activo)
+- **`Seguridad.kt`**: Utilidad antigua para hashing de contraseñas (antes de migrar a la API).
+- **`network/LocalNetworkPermission.kt`**: Utilidad antigua para permiso de red local (cuando la API corría en servidor local).
 
-El proyecto utiliza datos ficticios con fines académicos.
+---
 
-## Desarrollo futuro
+## Requisitos y ejecución
 
-En próximas etapas se contempla incorporar la gestión de solicitudes de mantención, incluyendo la creación de tickets, seguimiento de estados y funciones específicas para administradores y responsables.
+1. Clonar el repositorio y abrir la carpeta del proyecto en **Android Studio**.
+2. Configurar `IMGBB_API_KEY=tu_clave` en `local.properties` para habilitar la subida de fotografías a ImgBB.
+3. Esperar la sincronización de Gradle.
+4. Conectar un dispositivo Android (Android 8.0 / API 26 o superior) o iniciar un emulador y ejecutar la configuración **`app`**.

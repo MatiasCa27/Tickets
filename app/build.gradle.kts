@@ -15,14 +15,12 @@ val imgbbApiKey = localProperties.getProperty("IMGBB_API_KEY", "").trim()
 
 android {
     namespace = "com.example.tickets"
-    compileSdk {
-        version = release(37)
-    }
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.example.tickets"
         minSdk = 26
-        targetSdk = 37
+        targetSdk = 35
         versionCode = 1
         versionName = "1.0"
 

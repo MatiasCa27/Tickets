@@ -26,7 +26,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.room.Room
+import com.example.tickets.network.RetrofitClient
+import com.example.tickets.network.UsuarioDTO
 import kotlinx.coroutines.launch
 
 class PerfilActivity : ComponentActivity() {
@@ -34,24 +35,17 @@ class PerfilActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val usuarioId = intent.getIntExtra("usuarioId", -1)
-        val db = Room.databaseBuilder(
-            applicationContext,
-            `AppDatabase.kt`::class.java,
-            "tickets.db"
-        ).build()
 
         setContent {
             Scaffold { padding ->
                 PantallaPerfil(
-                    db.usuarioDao(),
-                    usuarioId,
-                    Modifier.padding(padding),
+                    usuarioId = usuarioId,
+                    modifier = Modifier.padding(padding),
                     onVolver = { finish() },
-                    onGuardado = { nombre ->
-                        setResult(RESULT_OK, Intent().putExtra("nombre", nombre))
-                        finish()
-                    }
-                )
+                ) { nombre ->
+                    setResult(RESULT_OK, Intent().putExtra("nombre", nombre))
+                    finish()
+                }
             }
         }
     }
@@ -59,43 +53,51 @@ class PerfilActivity : ComponentActivity() {
 
 @Composable
 fun PantallaPerfil(
-    dao: UsuarioDAO,
     usuarioId: Int,
     modifier: Modifier = Modifier,
     onVolver: () -> Unit,
-    onGuardado: (String) -> Unit
+    onGuardado: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var nombre by remember { mutableStateOf("") }
-    var cargo by remember { mutableStateOf("") }
+    var correo by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var rolId by remember { mutableStateOf<Int?>(null) }
     var mensaje by remember { mutableStateOf("") }
-    var cargando by remember { mutableStateOf(true) }
-    var guardando by remember { mutableStateOf(false) }
-    var encontrado by remember { mutableStateOf(false) }
+    var cargando by remember { mutableStateOf(value = true) }
+    var guardando by remember { mutableStateOf(value = false) }
+    var encontrado by remember { mutableStateOf(value = false) }
 
-    LaunchedEffect(usuarioId) {
-        try {
-            if (usuarioId <= 0) {
-                mensaje = "Usuario no válido"
-            } else {
-                val usuario = dao.buscarPorId(usuarioId)
-                if (usuario != null) {
-                    nombre = usuario.nombre
-                    cargo = usuario.cargo
-                    encontrado = true
+    val cargarPerfil = {
+        cargando = true
+        mensaje = ""
+        scope.launch {
+            try {
+                if (usuarioId <= 0) {
+                    mensaje = "Usuario no válido"
                 } else {
-                    mensaje = "Usuario no encontrado"
+                    val apiService = RetrofitClient.getUsuariosApiService()
+                    val usuario = apiService.getUsuario(usuarioId)
+                    nombre = usuario.usuarioNombre
+                    correo = usuario.usuarioCorreo
+                    password = usuario.usuarioPassword
+                    rolId = usuario.rolId
+                    encontrado = true
                 }
+            } catch (e: Exception) {
+                mensaje = "No se pudieron cargar los datos desde la API: ${e.localizedMessage}"
+            } finally {
+                cargando = false
             }
-        } catch (e: Exception) {
-            mensaje = "No se pudieron cargar los datos"
-        } finally {
-            cargando = false
         }
     }
 
+    LaunchedEffect(usuarioId) {
+        cargarPerfil()
+    }
+
     Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
-        Text("Editar datos de usuario")
+        Text("Editar perfil de usuario")
         Spacer(Modifier.height(20.dp))
 
         if (cargando) {
@@ -104,36 +106,46 @@ fun PantallaPerfil(
             OutlinedTextField(
                 value = nombre,
                 onValueChange = { nombre = it },
-                label = { Text("Nombre completo") },
+                label = { Text("Nombre completo (4-120 caracteres)") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                enabled = encontrado
+                enabled = encontrado,
             )
             Spacer(Modifier.height(12.dp))
 
             OutlinedTextField(
-                value = cargo,
-                onValueChange = { cargo = it },
-                label = { Text("Cargo del funcionario") },
+                value = correo,
+                onValueChange = { correo = it },
+                label = { Text("Correo electrónico") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                enabled = encontrado
+                enabled = false, // El correo se muestra como informativo
             )
             Spacer(Modifier.height(20.dp))
 
             Button(
                 onClick = {
-                    if (nombre.isBlank() || cargo.isBlank()) {
-                        mensaje = "Complete todos los campos"
+                    if (nombre.isBlank()) {
+                        mensaje = "El nombre no puede estar vacío"
+                    } else if ((nombre.trim().length !in 4..120)) {
+                        mensaje = "El nombre debe tener entre 4 y 120 caracteres"
                     } else {
                         guardando = true
                         scope.launch {
                             try {
                                 val nombreFinal = nombre.trim()
-                                dao.actualizar(usuarioId, nombreFinal, cargo.trim())
+                                val usuarioActualizado = UsuarioDTO(
+                                    usuarioId = usuarioId,
+                                    usuarioNombre = nombreFinal,
+                                    usuarioCorreo = correo,
+                                    usuarioPassword = password,
+                                    rolId = rolId,
+                                )
+                                val apiService = RetrofitClient.getUsuariosApiService()
+                                apiService.actualizarUsuario(usuarioId, usuarioActualizado)
                                 onGuardado(nombreFinal)
                             } catch (e: Exception) {
-                                mensaje = "No se pudieron guardar los cambios"
+                                mensaje = "No se pudieron guardar los cambios en la API: ${e.localizedMessage}"
                             } finally {
                                 guardando = false
                             }
@@ -141,7 +153,7 @@ fun PantallaPerfil(
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = encontrado && !guardando
+                enabled = encontrado && !guardando,
             ) {
                 Text(if (guardando) "Guardando..." else "Guardar cambios")
             }

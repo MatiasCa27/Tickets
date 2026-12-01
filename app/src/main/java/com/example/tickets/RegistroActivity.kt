@@ -1,7 +1,6 @@
 package com.example.tickets
 
 import android.os.Bundle
-import android.util.Base64
 import android.util.Patterns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,41 +26,72 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.room.Room
-import kotlinx.coroutines.Dispatchers
+import com.example.tickets.network.RetrofitClient
+import com.example.tickets.network.UsuarioDTO
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.security.SecureRandom
 import java.util.Locale
 
 class RegistroActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val db = Room.databaseBuilder(
-            applicationContext,
-            AppDatabase::class.java,
-            "tickets.db"
-        ).build()
 
         setContent {
             Scaffold { padding ->
-                PantallaRegistro(db.usuarioDao(), Modifier.padding(padding)) { finish() }
+                PantallaRegistro(Modifier.padding(padding)) { finish() }
             }
         }
     }
 }
 
 @Composable
-fun PantallaRegistro(dao: UsuarioDAO, modifier: Modifier = Modifier, onVolver: () -> Unit) {
+fun PantallaRegistro(modifier: Modifier = Modifier, onVolver: () -> Unit) {
     val scope = rememberCoroutineScope()
     var nombre by remember { mutableStateOf("") }
-    var cargo by remember { mutableStateOf("") }
     var correo by remember { mutableStateOf("") }
-    var contraseña by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var confirmar by remember { mutableStateOf("") }
     var mensaje by remember { mutableStateOf("") }
-    var guardando by remember { mutableStateOf(false) }
+    var guardando by remember { mutableStateOf(value = false) }
+
+    val ejecutarRegistro = {
+        val nombreFinal = nombre.trim()
+        val correoFinal = correo.trim().lowercase(Locale.ROOT)
+        val clave = password
+        guardando = true
+        mensaje = ""
+        scope.launch {
+            try {
+                val apiService = RetrofitClient.getUsuariosApiService()
+                val usuarios = apiService.getUsuarios()
+                val yaExiste = usuarios.any {
+                    it.usuarioCorreo.lowercase(Locale.ROOT) == correoFinal
+                }
+
+                if (yaExiste) {
+                    mensaje = "Este correo ya está registrado"
+                } else {
+                    val nuevoUsuario = UsuarioDTO(
+                        usuarioNombre = nombreFinal,
+                        usuarioCorreo = correoFinal,
+                        usuarioPassword = clave,
+                        rolId = 1,
+                    )
+                    apiService.crearUsuario(nuevoUsuario)
+
+                    nombre = ""
+                    correo = ""
+                    password = ""
+                    confirmar = ""
+                    mensaje = "Usuario registrado correctamente en la API"
+                }
+            } catch (e: Exception) {
+                mensaje = "No se pudo registrar el usuario: ${e.localizedMessage ?: "Error de red"}"
+            } finally {
+                guardando = false
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Text("Registro de usuarios")
@@ -70,18 +100,9 @@ fun PantallaRegistro(dao: UsuarioDAO, modifier: Modifier = Modifier, onVolver: (
         TextField(
             value = nombre,
             onValueChange = { nombre = it },
-            label = { Text("Nombre completo") },
+            label = { Text("Nombre completo (4-120 caracteres)") },
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        Spacer(Modifier.height(12.dp))
-
-        TextField(
-            value = cargo,
-            onValueChange = { cargo = it },
-            label = { Text("Cargo del funcionario") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
+            singleLine = true,
         )
         Spacer(Modifier.height(12.dp))
 
@@ -90,17 +111,17 @@ fun PantallaRegistro(dao: UsuarioDAO, modifier: Modifier = Modifier, onVolver: (
             onValueChange = { correo = it },
             label = { Text("Correo electrónico") },
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true
+            singleLine = true,
         )
         Spacer(Modifier.height(12.dp))
 
         TextField(
-            value = contraseña,
-            onValueChange = { contraseña = it },
-            label = { Text("Contraseña") },
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Contraseña (4-20 caracteres)") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true
+            singleLine = true,
         )
         Spacer(Modifier.height(12.dp))
 
@@ -110,62 +131,32 @@ fun PantallaRegistro(dao: UsuarioDAO, modifier: Modifier = Modifier, onVolver: (
             label = { Text("Confirmar contraseña") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true
+            singleLine = true,
         )
         Spacer(Modifier.height(20.dp))
 
         Button(
             onClick = {
                 when {
-                    nombre.isBlank() || cargo.isBlank() || correo.isBlank() || contraseña.isBlank() || confirmar.isBlank() -> mensaje = "Complete todos los campos"
-                    !Patterns.EMAIL_ADDRESS.matcher(correo.trim()).matches() -> mensaje = "Ingrese un correo válido"
-                    contraseña.length < 8 -> mensaje = "La contraseña debe tener mínimo 8 caracteres"
-                    contraseña != confirmar -> mensaje = "Las contraseñas no coinciden"
+                    nombre.isBlank() || correo.isBlank() || password.isBlank() || confirmar.isBlank() ->
+                        mensaje = "Complete todos los campos"
+                    (nombre.trim().length !in 4..120) ->
+                        mensaje = "El nombre debe tener entre 4 y 120 caracteres"
+                    (!Patterns.EMAIL_ADDRESS.matcher(correo.trim()).matches() || correo.trim().length > 60) ->
+                        mensaje = "Ingrese un correo válido (máx 60 caracteres)"
+                    (password.length !in 4..20) ->
+                        mensaje = "La contraseña debe tener entre 4 y 20 caracteres"
+                    password != confirmar ->
+                        mensaje = "Las contraseñas no coinciden"
                     else -> {
-                        val nombreFinal = nombre.trim()
-                        val cargoFinal = cargo.trim()
-                        val correoFinal = correo.trim().lowercase(Locale.ROOT)
-                        val clave = contraseña
-                        guardando = true
-                        scope.launch {
-                            try {
-                                if (dao.buscarPorCorreo(correoFinal) != null) {
-                                    mensaje = "Este correo ya está registrado"
-                                } else {
-                                    val salt = ByteArray(16)
-                                    SecureRandom().nextBytes(salt)
-                                    val hash = withContext(Dispatchers.Default) {
-                                        Seguridad.generarHash(clave, salt)
-                                    }
-                                    dao.insertar(
-                                        Usuario(
-                                            nombre = nombreFinal,
-                                            cargo = cargoFinal,
-                                            correo = correoFinal,
-                                            contraseñaHash = hash,
-                                            salt = Base64.encodeToString(salt, Base64.NO_WRAP)
-                                        )
-                                    )
-                                    nombre = ""
-                                    cargo = ""
-                                    correo = ""
-                                    contraseña = ""
-                                    confirmar = ""
-                                    mensaje = "Usuario registrado correctamente"
-                                }
-                            } catch (e: Exception) {
-                                mensaje = "No se pudo guardar el usuario"
-                            } finally {
-                                guardando = false
-                            }
-                        }
+                        ejecutarRegistro()
                     }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !guardando
+            enabled = !guardando,
         ) {
-            Text(if (guardando) "Guardando..." else "Registrarse")
+            Text(if (guardando) "Guardando en API..." else "Registrarse")
         }
 
         Spacer(Modifier.height(12.dp))

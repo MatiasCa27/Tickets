@@ -27,36 +27,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.room.Room
-import kotlinx.coroutines.Dispatchers
+import com.example.tickets.network.RetrofitClient
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class LoginActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val db = Room.databaseBuilder(
-            applicationContext,
-            `AppDatabase.kt`::class.java,
-            "tickets.db"
-        ).build()
 
         setContent {
             Scaffold { padding ->
                 PantallaLogin(
-                    dao = db.usuarioDao(),
                     modifier = Modifier.padding(padding),
                     onVolver = { finish() },
-                    onIngreso = { id, nombre ->
-                        val intent = Intent(this, HomeActivity::class.java)
-                        intent.putExtra("usuarioId", id)
-                        intent.putExtra("nombre", nombre)
-                        startActivity(intent)
-                        finish()
-                    }
-                )
+                ) { id, nombre, rolId ->
+                    val intent = Intent(this, HomeActivity::class.java)
+                    intent.putExtra("usuarioId", id)
+                    intent.putExtra("nombre", nombre)
+                    intent.putExtra("rolId", rolId)
+                    startActivity(intent)
+                    finish()
+                }
             }
         }
     }
@@ -64,16 +56,45 @@ class LoginActivity : ComponentActivity() {
 
 @Composable
 fun PantallaLogin(
-    dao: UsuarioDAO,
     modifier: Modifier = Modifier,
     onVolver: () -> Unit,
-    onIngreso: (Int, String) -> Unit
+    onIngreso: (Int, String, Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var correo by remember { mutableStateOf("") }
-    var contraseña by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var mensaje by remember { mutableStateOf("") }
-    var verificando by remember { mutableStateOf(false) }
+    var verificando by remember { mutableStateOf(value = false) }
+
+    val ejecutarLogin = {
+        val correoFinal = correo.trim().lowercase(Locale.ROOT)
+        val clave = password
+        verificando = true
+        mensaje = ""
+        scope.launch {
+            try {
+                val apiService = RetrofitClient.getUsuariosApiService()
+                val usuarios = apiService.getUsuarios()
+                val usuarioEncontrado = usuarios.find {
+                    it.usuarioCorreo.lowercase(Locale.ROOT) == correoFinal
+                }
+
+                if (usuarioEncontrado != null) {
+                    if (usuarioEncontrado.usuarioPassword == clave) {
+                        onIngreso(usuarioEncontrado.usuarioId ?: -1, usuarioEncontrado.usuarioNombre, usuarioEncontrado.rolId ?: 1)
+                    } else {
+                        mensaje = "Contraseña incorrecta"
+                    }
+                } else {
+                    mensaje = "Usuario no registrado"
+                }
+            } catch (e: Exception) {
+                mensaje = "Error al conectar con la API: ${e.localizedMessage ?: "Verifique conexión"}"
+            } finally {
+                verificando = false
+            }
+        }
+    }
 
     Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Text("Iniciar sesión")
@@ -84,51 +105,32 @@ fun PantallaLogin(
             onValueChange = { correo = it },
             label = { Text("Correo electrónico") },
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true
+            singleLine = true,
         )
         Spacer(Modifier.height(12.dp))
 
         TextField(
-            value = contraseña,
-            onValueChange = { contraseña = it },
+            value = password,
+            onValueChange = { password = it },
             label = { Text("Contraseña") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true
+            singleLine = true,
         )
         Spacer(Modifier.height(20.dp))
 
         Button(
             onClick = {
                 when {
-                    correo.isBlank() || contraseña.isBlank() -> mensaje = "Complete todos los campos"
+                    correo.isBlank() || password.isBlank() -> mensaje = "Complete todos los campos"
                     !Patterns.EMAIL_ADDRESS.matcher(correo.trim()).matches() -> mensaje = "Ingrese un correo válido"
                     else -> {
-                        val correoFinal = correo.trim().lowercase(Locale.ROOT)
-                        val clave = contraseña
-                        verificando = true
-                        mensaje = ""
-                        scope.launch {
-                            try {
-                                val usuario = dao.buscarPorCorreo(correoFinal)
-                                if (usuario != null && withContext(Dispatchers.Default) {
-                                        Seguridad.verificar(clave, usuario.contraseñaHash, usuario.salt)
-                                    }) {
-                                    onIngreso(usuario.id, usuario.nombre)
-                                } else {
-                                    mensaje = "Correo o contraseña incorrectos"
-                                }
-                            } catch (e: Exception) {
-                                mensaje = "No se pudo consultar la base de datos"
-                            } finally {
-                                verificando = false
-                            }
-                        }
+                        ejecutarLogin()
                     }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !verificando
+            enabled = !verificando,
         ) {
             Text(if (verificando) "Verificando..." else "Iniciar sesión")
         }

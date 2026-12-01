@@ -39,18 +39,18 @@ fun PantallaBienvenida() {
     Column(
         modifier = Modifier.fillMaxSize().padding(40.dp),
         verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text("MPAZ Ticket")
         Spacer(modifier = Modifier.height(16.dp))
         Text(
             "Sistema de solicitudes de mantención",
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             "Escuela Escritora Marcela Paz",
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(40.dp))
 
@@ -59,7 +59,7 @@ fun PantallaBienvenida() {
                 val intent = Intent(context, LoginActivity::class.java)
                 context.startActivity(intent)
             },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Iniciar sesión")
         }
@@ -71,7 +71,7 @@ fun PantallaBienvenida() {
                 val intent = Intent(context, RegistroActivity::class.java)
                 context.startActivity(intent)
             },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Registrarse")
         }

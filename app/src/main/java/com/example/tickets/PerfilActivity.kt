@@ -125,10 +125,9 @@ fun PantallaPerfil(
 
             Button(
                 onClick = {
-                    if (nombre.isBlank()) {
-                        mensaje = "El nombre no puede estar vacío"
-                    } else if ((nombre.trim().length !in 4..120)) {
-                        mensaje = "El nombre debe tener entre 4 y 120 caracteres"
+                    val error = validarNombrePerfil(nombre)
+                    if (error != null) {
+                        mensaje = error
                     } else {
                         guardando = true
                         scope.launch {

@@ -1,5 +1,6 @@
 package com.example.tickets.offline
 
+import android.annotation.SuppressLint
 import android.content.Context
 import com.example.tickets.BuildConfig
 import com.example.tickets.network.RetrofitClient
@@ -38,7 +39,7 @@ class GestorOffline private constructor(private val contexto: Context) {
 
     suspend fun sincronizar(programarSiQuedan: Boolean = true): ResultadoSincronizacion {
         val resultado = withContext(Dispatchers.IO) { sincronizador.sincronizar() }
-        if (programarSiQuedan && resultado.pendientes > 0) {
+        if (programarSiQuedan && (resultado.pendientes > 0)) {
             SincronizacionWorker.programar(contexto)
         }
         return resultado
@@ -73,15 +74,16 @@ class GestorOffline private constructor(private val contexto: Context) {
             SincronizacionWorker.programar(contexto)
             return ResultadoEnvio.GUARDADO_PARA_DESPUES
         }
-        val resultado = sincronizar()
+        val (_, _, _, _, idsDescartados) = sincronizar()
         return when {
-            id in resultado.idsDescartados -> ResultadoEnvio.RECHAZADO
+            id in idsDescartados -> ResultadoEnvio.RECHAZADO
             cola.listar().any { it.id == id } -> ResultadoEnvio.GUARDADO_PARA_DESPUES
             else -> ResultadoEnvio.ENVIADO
         }
     }
 
     companion object {
+        @SuppressLint("StaticFieldLeak")
         @Volatile
         private var instancia: GestorOffline? = null
 

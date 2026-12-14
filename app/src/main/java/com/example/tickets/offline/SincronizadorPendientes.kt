@@ -17,7 +17,10 @@ data class ResultadoSincronizacion(
 
 fun esFalloPermanente(error: Throwable): Boolean = when (error) {
     is ErrorPermanente, is FileNotFoundException -> true
-    is HttpException -> error.code() in 400..499 && error.code() != 408 && error.code() != 429
+    is HttpException -> {
+        val codigo = error.code()
+        codigo in 400..499 && codigo != 408 && codigo != 429
+    }
     else -> false
 }
 

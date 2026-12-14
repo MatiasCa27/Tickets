@@ -867,7 +867,15 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
                                     onTicketCreado()
                                 }
                                 ResultadoEnvio.RECHAZADO -> {
-                                    mensaje = "El servidor rechazó el ticket. Revisa los datos e inténtalo de nuevo."
+                                    if (rutaFoto != null) {
+                                        // La foto ya se movió y se borro: hay que volver a tomarla
+                                        archivoFotoPendiente = null
+                                        previewBitmap = null
+                                        mensajeImagen = ""
+                                        mensaje = "El servidor rechazó el ticket. Revisa los datos y vuelve a tomar la fotografía."
+                                    } else {
+                                        mensaje = "El servidor rechazó el ticket. Revisa los datos e inténtalo de nuevo."
+                                    }
                                 }
                             }
                         } catch (e: Exception) {

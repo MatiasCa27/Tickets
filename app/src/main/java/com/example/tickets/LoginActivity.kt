@@ -2,7 +2,6 @@ package com.example.tickets
 
 import android.content.Intent
 import android.os.Bundle
-import android.util.Patterns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -121,12 +120,11 @@ fun PantallaLogin(
 
         Button(
             onClick = {
-                when {
-                    correo.isBlank() || password.isBlank() -> mensaje = "Complete todos los campos"
-                    !Patterns.EMAIL_ADDRESS.matcher(correo.trim()).matches() -> mensaje = "Ingrese un correo válido"
-                    else -> {
-                        ejecutarLogin()
-                    }
+                val error = validarLogin(correo, password)
+                if (error != null) {
+                    mensaje = error
+                } else {
+                    ejecutarLogin()
                 }
             },
             modifier = Modifier.fillMaxWidth(),

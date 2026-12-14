@@ -1,7 +1,6 @@
 package com.example.tickets
 
 import android.os.Bundle
-import android.util.Patterns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -137,20 +136,11 @@ fun PantallaRegistro(modifier: Modifier = Modifier, onVolver: () -> Unit) {
 
         Button(
             onClick = {
-                when {
-                    nombre.isBlank() || correo.isBlank() || password.isBlank() || confirmar.isBlank() ->
-                        mensaje = "Complete todos los campos"
-                    (nombre.trim().length !in 4..120) ->
-                        mensaje = "El nombre debe tener entre 4 y 120 caracteres"
-                    (!Patterns.EMAIL_ADDRESS.matcher(correo.trim()).matches() || correo.trim().length > 60) ->
-                        mensaje = "Ingrese un correo válido (máx 60 caracteres)"
-                    (password.length !in 4..20) ->
-                        mensaje = "La contraseña debe tener entre 4 y 20 caracteres"
-                    password != confirmar ->
-                        mensaje = "Las contraseñas no coinciden"
-                    else -> {
-                        ejecutarRegistro()
-                    }
+                val error = validarRegistro(nombre, correo, password, confirmar)
+                if (error != null) {
+                    mensaje = error
+                } else {
+                    ejecutarRegistro()
                 }
             },
             modifier = Modifier.fillMaxWidth(),

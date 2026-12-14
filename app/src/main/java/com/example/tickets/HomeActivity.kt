@@ -69,9 +69,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.tickets.network.ImagenDTO
 import com.example.tickets.network.RetrofitClient
 import com.example.tickets.network.TicketDTO
+import com.example.tickets.offline.Conectividad
+import com.example.tickets.offline.GestorOffline
+import com.example.tickets.offline.OperacionPendiente
+import com.example.tickets.offline.ResultadoEnvio
+import com.example.tickets.offline.SincronizacionWorker
+import com.example.tickets.offline.TipoOperacion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,6 +84,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import java.io.File
+import java.io.IOException
 
 class HomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,6 +93,9 @@ class HomeActivity : ComponentActivity() {
         val nombre = intent.getStringExtra("nombre") ?: "Funcionario"
         val usuarioId = intent.getIntExtra("usuarioId", -1)
         val rolId = intent.getIntExtra("rolId", 1)
+        if (GestorOffline.obtener(this).pendientes().isNotEmpty()) {
+            SincronizacionWorker.programar(this)
+        }
 
         setContent {
             PantallaPrincipal(nombre, usuarioId, rolId) {
@@ -194,29 +203,48 @@ fun PantallaPrincipal(nombre: String, usuarioId: Int, rolId: Int, onCerrarSesion
 
 @Composable
 fun SeccionListaTickets(nombreActual: String, usuarioId: Int, esAdmin: Boolean) {
+    val contexto = LocalContext.current
+    val gestor = remember { GestorOffline.obtener(contexto) }
     val scope = rememberCoroutineScope()
     var tickets by remember { mutableStateOf<List<TicketDTO>>(emptyList()) }
     var cargando by remember { mutableStateOf(value = true) }
     var mensaje by remember { mutableStateOf("") }
+    var avisoSinConexion by remember { mutableStateOf(value = false) }
+    var pendientes by remember { mutableStateOf<List<OperacionPendiente>>(emptyList()) }
+    var sincronizando by remember { mutableStateOf(value = false) }
     var ticketSeleccionado by remember { mutableStateOf<TicketDTO?>(null) }
     var filtroEstado by remember { mutableStateOf("todos") }
+    val claveCache = if (esAdmin) "admin" else "usuario_$usuarioId"
 
     val cargarTickets = {
         cargando = true
         mensaje = ""
+        avisoSinConexion = false
         scope.launch {
             try {
+                if (gestor.pendientes().isNotEmpty() && Conectividad.hayInternet(contexto)) {
+                    gestor.sincronizar()
+                }
                 val apiService = RetrofitClient.getTicketsApiService()
-                tickets = if (esAdmin) {
+                val recibidos = if (esAdmin) {
                     apiService.getTickets()
                 } else if (usuarioId > 0) {
                     apiService.getTicketsPorUsuario(usuarioId).filter { it.usuarioId == usuarioId }
                 } else {
                     emptyList()
                 }
+                gestor.guardarEnCache(claveCache, recibidos)
+                tickets = gestor.conPendientesAplicados(recibidos)
             } catch (e: Exception) {
-                mensaje = "No se pudieron obtener los tickets de la API: ${e.localizedMessage}"
+                val guardados = gestor.leerDeCache(claveCache)
+                if (guardados != null) {
+                    tickets = gestor.conPendientesAplicados(guardados)
+                    avisoSinConexion = true
+                } else {
+                    mensaje = "No se pudieron obtener los tickets de la API: ${e.localizedMessage}"
+                }
             } finally {
+                pendientes = gestor.pendientes()
                 cargando = false
             }
         }
@@ -231,11 +259,17 @@ fun SeccionListaTickets(nombreActual: String, usuarioId: Int, esAdmin: Boolean) 
         SeccionDetalleTicket(
             ticketInicial = detalleActual,
             esAdmin = esAdmin,
+            usuarioId = usuarioId,
             onTicketActualizado = { actualizado ->
                 ticketSeleccionado = actualizado
                 tickets = tickets.map {
                     if (it.ticketId != null && it.ticketId == actualizado.ticketId) actualizado else it
                 }
+                pendientes = gestor.pendientes()
+            },
+            onEliminado = {
+                ticketSeleccionado = null
+                cargarTickets()
             },
             onVolver = {
                 ticketSeleccionado = null
@@ -255,6 +289,50 @@ fun SeccionListaTickets(nombreActual: String, usuarioId: Int, esAdmin: Boolean) 
             style = MaterialTheme.typography.bodyMedium,
         )
         Spacer(Modifier.height(8.dp))
+
+        if (pendientes.isNotEmpty()) {
+            BannerPendientes(
+                pendientes = pendientes,
+                sincronizando = sincronizando,
+                onSincronizar = {
+                    sincronizando = true
+                    scope.launch {
+                        try {
+                            if (Conectividad.hayInternet(contexto)) {
+                                val resultado = gestor.sincronizar()
+                                if (resultado.descartadas > 0) {
+                                    Toast.makeText(
+                                        contexto,
+                                        "El servidor rechazó ${resultado.descartadas} cambio(s) pendiente(s)",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                                cargarTickets()
+                            } else {
+                                Toast.makeText(
+                                    contexto,
+                                    "Sigues sin conexión a internet",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        } finally {
+                            pendientes = gestor.pendientes()
+                            sincronizando = false
+                        }
+                    }
+                },
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+
+        if (avisoSinConexion) {
+            Text(
+                "Sin conexión: se muestran los últimos datos guardados.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+            Spacer(Modifier.height(8.dp))
+        }
 
         if (esAdmin) {
             Row(
@@ -314,12 +392,23 @@ fun SeccionListaTickets(nombreActual: String, usuarioId: Int, esAdmin: Boolean) 
                             onAbrirDetalle = { ticketSeleccionado = ticket },
                             onAsignarPrioridad = { id, nuevaPrioridad ->
                                 scope.launch {
+                                    val actualizado = ticket.copy(ticketPrioridad = nuevaPrioridad)
                                     try {
-                                        RetrofitClient.getTicketsApiService().actualizarTicket(
-                                            id,
-                                            ticket.copy(ticketPrioridad = nuevaPrioridad),
-                                        )
-                                        cargarTickets()
+                                        val resultado = gestor.encolarActualizacion(actualizado)
+                                        tickets = tickets.map { if (it.ticketId == id) actualizado else it }
+                                        pendientes = gestor.pendientes()
+                                        when (resultado) {
+                                            ResultadoEnvio.ENVIADO -> Unit
+                                            ResultadoEnvio.GUARDADO_PARA_DESPUES -> Toast.makeText(
+                                                contexto,
+                                                "Sin conexión: el cambio se guardó y se enviará automáticamente",
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                            ResultadoEnvio.RECHAZADO -> {
+                                                mensaje = "El servidor rechazó el cambio de prioridad"
+                                                cargarTickets()
+                                            }
+                                        }
                                     } catch (e: Exception) {
                                         mensaje = "No se pudo actualizar la prioridad: ${e.localizedMessage}"
                                     }
@@ -327,18 +416,77 @@ fun SeccionListaTickets(nombreActual: String, usuarioId: Int, esAdmin: Boolean) 
                             },
                             onEliminar = { id ->
                                 scope.launch {
-                                    try {
-                                        val response = RetrofitClient.getTicketsApiService().eliminarTicket(id)
-                                        if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code()}")
-                                        cargarTickets()
-                                    } catch (e: Exception) {
-                                        mensaje = "No se pudo eliminar el ticket: ${e.localizedMessage}"
+                                    if (!Conectividad.hayInternet(contexto)) {
+                                        Toast.makeText(
+                                            contexto,
+                                            "Se necesita conexión a internet para eliminar un ticket",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    } else {
+                                        try {
+                                            val response = RetrofitClient.getTicketsApiService()
+                                                .eliminarTicket(id, usuarioId)
+                                            when {
+                                                response.isSuccessful || response.code() == 404 -> {
+                                                    Toast.makeText(
+                                                        contexto,
+                                                        "Ticket eliminado",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                    cargarTickets()
+                                                }
+                                                response.code() == 403 ->
+                                                    mensaje = "No tienes permisos de administrador para eliminar tickets"
+                                                else ->
+                                                    mensaje = "No se pudo eliminar el ticket: HTTP ${response.code()}"
+                                            }
+                                        } catch (e: Exception) {
+                                            mensaje = "No se pudo eliminar el ticket: ${e.localizedMessage}"
+                                        }
                                     }
                                 }
                             },
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun BannerPendientes(
+    pendientes: List<OperacionPendiente>,
+    sincronizando: Boolean,
+    onSincronizar: () -> Unit,
+) {
+    val creaciones = pendientes.filter { it.tipo == TipoOperacion.CREAR_TICKET }
+    val cambios = pendientes.count { it.tipo == TipoOperacion.ACTUALIZAR_TICKET }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                "Pendientes de sincronizar: ${pendientes.size}",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            if (creaciones.isNotEmpty()) {
+                Text(
+                    "Tickets por enviar: " + creaciones.joinToString { it.ticket.ticketTitulo },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (cambios > 0) {
+                Text(
+                    "Cambios por enviar: $cambios",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onSincronizar, enabled = !sincronizando) {
+                Text(if (sincronizando) "Sincronizando..." else "Sincronizar ahora")
             }
         }
     }
@@ -353,6 +501,7 @@ fun ItemTicket(
     onEliminar: (Int) -> Unit,
 ) {
     var mostrarDialogoPrioridad by remember { mutableStateOf(false) }
+    var mostrarDialogoEliminar by remember { mutableStateOf(false) }
     var prioridadSeleccionada by remember(ticket.ticketId, ticket.ticketPrioridad) {
         mutableIntStateOf(
             if (ticket.ticketPrioridad in 1..3) ticket.ticketPrioridad!! else 1,
@@ -403,6 +552,31 @@ fun ItemTicket(
         )
     }
 
+    if (mostrarDialogoEliminar) {
+        AlertDialog(
+            onDismissRequest = { mostrarDialogoEliminar = false },
+            title = { Text("Eliminar ticket") },
+            text = {
+                Text("¿Seguro que deseas eliminar \"${ticket.ticketTitulo}\"? Esta acción no se puede deshacer.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        mostrarDialogoEliminar = false
+                        ticket.ticketId?.let { id -> onEliminar(id) }
+                    },
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { mostrarDialogoEliminar = false }) {
+                    Text("Cancelar")
+                }
+            },
+        )
+    }
+
     Card(
         onClick = onAbrirDetalle,
         modifier = Modifier.fillMaxWidth(),
@@ -439,7 +613,7 @@ fun ItemTicket(
                     Text("Ver detalle")
                 }
                 if (esAdmin) {
-                    ticket.ticketId?.let { id ->
+                    ticket.ticketId?.let {
                         Spacer(Modifier.width(8.dp))
                         Button(
                             onClick = { mostrarDialogoPrioridad = true },
@@ -448,7 +622,7 @@ fun ItemTicket(
                         }
                         Spacer(Modifier.width(8.dp))
                         OutlinedButton(
-                            onClick = { onEliminar(id) },
+                            onClick = { mostrarDialogoEliminar = true },
                         ) {
                             Text("Eliminar")
                         }
@@ -462,6 +636,7 @@ fun ItemTicket(
 @Composable
 fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
     val contexto = LocalContext.current
+    val gestor = remember { GestorOffline.obtener(contexto) }
     val scope = rememberCoroutineScope()
     var titulo by remember { mutableStateOf("") }
     var descripcion by remember { mutableStateOf("") }
@@ -470,6 +645,7 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
     var imagenUrl by remember { mutableStateOf("") }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var archivoFotoActual by remember { mutableStateOf<File?>(null) }
+    var archivoFotoPendiente by remember { mutableStateOf<File?>(null) }
     var subiendoImagen by remember { mutableStateOf(value = false) }
     var mensajeImagen by remember { mutableStateOf("") }
     var mensaje by remember { mutableStateOf("") }
@@ -481,11 +657,16 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
         val archivoOrigen = archivoFotoActual
         if (exito && archivoOrigen != null) {
             subiendoImagen = true
-            mensajeImagen = "Procesando y subiendo fotografía a ImgBB..."
+            mensajeImagen = "Procesando fotografía..."
             mensaje = ""
             scope.launch {
                 var archivoUpload: File? = null
+                var conservarUpload = false
                 try {
+                    withContext(Dispatchers.IO) { archivoFotoPendiente?.delete() }
+                    archivoFotoPendiente = null
+                    imagenUrl = ""
+
                     val foto = withContext(Dispatchers.IO) {
                         prepararFotoParaSubida(archivoOrigen)
                     }
@@ -495,22 +676,33 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
                     val apiKey = BuildConfig.IMGBB_API_KEY
                     if (apiKey.isBlank()) {
                         mensajeImagen = "Falta configurar IMGBB_API_KEY en local.properties"
+                    } else if (!Conectividad.hayInternet(contexto)) {
+                        conservarUpload = true
+                        archivoFotoPendiente = foto.archivoJpeg
+                        mensajeImagen = "Sin conexión: la fotografía se guardó en el teléfono y se subirá cuando vuelva internet"
                     } else {
-                        val requestBody = foto.archivoJpeg.asRequestBody("image/jpeg".toMediaType())
-                        val part = MultipartBody.Part.createFormData(
-                            "image",
-                            foto.archivoJpeg.name,
-                            requestBody,
-                        )
-                        val respuesta = withContext(Dispatchers.IO) {
-                            RetrofitClient.getImgBbApiService().subirImagen(apiKey, part)
-                        }
-                        val urlRecibida = respuesta.data?.url ?: respuesta.data?.displayUrl
-                        if (respuesta.success && !urlRecibida.isNullOrBlank()) {
-                            imagenUrl = urlRecibida
-                            mensajeImagen = "Fotografía subida a ImgBB correctamente"
-                        } else {
-                            mensajeImagen = "ImgBB no devolvió un enlace válido"
+                        try {
+                            mensajeImagen = "Subiendo fotografía a ImgBB..."
+                            val requestBody = foto.archivoJpeg.asRequestBody("image/jpeg".toMediaType())
+                            val part = MultipartBody.Part.createFormData(
+                                "image",
+                                foto.archivoJpeg.name,
+                                requestBody,
+                            )
+                            val respuesta = withContext(Dispatchers.IO) {
+                                RetrofitClient.getImgBbApiService().subirImagen(apiKey, part)
+                            }
+                            val urlRecibida = respuesta.data?.url ?: respuesta.data?.displayUrl
+                            if (respuesta.success && !urlRecibida.isNullOrBlank()) {
+                                imagenUrl = urlRecibida
+                                mensajeImagen = "Fotografía subida a ImgBB correctamente"
+                            } else {
+                                mensajeImagen = "ImgBB no devolvió un enlace válido"
+                            }
+                        } catch (e: IOException) {
+                            conservarUpload = true
+                            archivoFotoPendiente = foto.archivoJpeg
+                            mensajeImagen = "No se pudo subir la fotografía ahora; se enviará cuando haya conexión"
                         }
                     }
                 } catch (e: Exception) {
@@ -518,7 +710,7 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
                 } finally {
                     withContext(Dispatchers.IO) {
                         archivoOrigen.delete()
-                        archivoUpload?.delete()
+                        if (!conservarUpload) archivoUpload?.delete()
                     }
                     subiendoImagen = false
                 }
@@ -565,18 +757,6 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
         Spacer(Modifier.height(12.dp))
 
         Text("La prioridad será asignada por un administrador.", style = MaterialTheme.typography.bodySmall)
-        /* Prioridad reservada para gestión administrativa.
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = prioridad == 1, onClick = { prioridad = 1 })
-            Text("Baja (1)")
-            Spacer(Modifier.width(12.dp))
-            RadioButton(selected = prioridad == 2, onClick = { prioridad = 2 })
-            Text("Media (2)")
-            Spacer(Modifier.width(12.dp))
-            RadioButton(selected = prioridad == 3, onClick = { prioridad = 3 })
-            Text("Alta (3)")
-        }
-        */
         Spacer(Modifier.height(12.dp))
 
         OutlinedButton(
@@ -594,7 +774,7 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
         ) {
             Icon(Icons.Filled.CameraAlt, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text(if (subiendoImagen) "Subiendo fotografía..." else "Tomar fotografía")
+            Text(if (subiendoImagen) "Procesando fotografía..." else "Tomar fotografía")
         }
 
         if (subiendoImagen) {
@@ -619,7 +799,7 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
             Text(
                 text = mensajeImagen,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (imagenUrl.isNotBlank() && !subiendoImagen) {
+                color = if ((imagenUrl.isNotBlank() || archivoFotoPendiente != null) && !subiendoImagen) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.error
@@ -640,50 +820,60 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
 
         Button(
             onClick = {
-                when {
-                    (titulo.trim().length !in 4..40) ->
-                        mensaje = "El título debe tener entre 4 y 40 caracteres"
-                    (descripcion.trim().length !in 4..200) ->
-                        mensaje = "La descripción debe tener entre 4 y 200 caracteres"
-                    (ubicacion.trim().length !in 4..200) ->
-                        mensaje = "La ubicación debe tener entre 4 y 200 caracteres"
-                    imagenUrl.isBlank() || imagenUrl.length > 500 ->
-                        mensaje = "Debe tomar una fotografía (o ingresar una URL válida de máx 500 caracteres)"
-                    else -> {
-                        guardando = true
-                        mensaje = ""
-                        scope.launch {
-                            try {
-                                val apiService = RetrofitClient.getTicketsApiService()
-
-                                // Paso 1: Crear imagen en POST /api/imagenes para obtener imagen_id
-                                val imagenReq = ImagenDTO(imagenUrl = imagenUrl.trim())
-                                val imagenId = apiService.crearImagen(imagenReq).imagenId
-                                    ?: throw IllegalStateException("La API no retornó un imagen_id válido")
-
-                                // Paso 2: Crear ticket en POST /api/tickets enviando el imagen_id y usuario_id
-                                val ticketReq = TicketDTO(
-                                    ticketTitulo = titulo.trim(),
-                                    ticketDescripcion = descripcion.trim(),
-                                    ticketEstado = "no revisado",
-                                    ticketPrioridad = prioridad,
-                                    ticketUbicacion = ubicacion.trim(),
-                                    imagenId = imagenId,
-                                    usuarioId = if (usuarioId > 0) usuarioId else null,
-                                )
-                                apiService.crearTicket(ticketReq)
-
-                                Toast.makeText(
-                                    contexto,
-                                    "Ticket creado correctamente",
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                                onTicketCreado()
-                            } catch (e: Exception) {
-                                mensaje = "Error al crear ticket en la API: ${e.localizedMessage ?: "Error de red"}"
-                            } finally {
-                                guardando = false
+                val errorValidacion = validarNuevoTicket(
+                    titulo = titulo,
+                    descripcion = descripcion,
+                    ubicacion = ubicacion,
+                    imagenUrl = imagenUrl,
+                    tieneFotoPendiente = archivoFotoPendiente != null,
+                )
+                if (errorValidacion != null) {
+                    mensaje = errorValidacion
+                } else {
+                    guardando = true
+                    mensaje = ""
+                    scope.launch {
+                        try {
+                            val ticketReq = TicketDTO(
+                                ticketTitulo = titulo.trim(),
+                                ticketDescripcion = descripcion.trim(),
+                                ticketEstado = "no revisado",
+                                ticketPrioridad = prioridad,
+                                ticketUbicacion = ubicacion.trim(),
+                                imagenId = 0,
+                                usuarioId = if (usuarioId > 0) usuarioId else null,
+                            )
+                            val urlFinal = imagenUrl.trim().ifBlank { null }
+                            val fotoPendiente = archivoFotoPendiente
+                            val rutaFoto = if (urlFinal == null && fotoPendiente != null) {
+                                withContext(Dispatchers.IO) {
+                                    guardarFotoPendiente(contexto, fotoPendiente).absolutePath
+                                }
+                            } else {
+                                null
                             }
+
+                            when (gestor.encolarCreacion(ticketReq, rutaFoto, urlFinal)) {
+                                ResultadoEnvio.ENVIADO -> {
+                                    Toast.makeText(contexto, "Ticket creado correctamente", Toast.LENGTH_SHORT).show()
+                                    onTicketCreado()
+                                }
+                                ResultadoEnvio.GUARDADO_PARA_DESPUES -> {
+                                    Toast.makeText(
+                                        contexto,
+                                        "Sin conexión: el ticket se guardó y se subirá automáticamente",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    onTicketCreado()
+                                }
+                                ResultadoEnvio.RECHAZADO -> {
+                                    mensaje = "El servidor rechazó el ticket. Revisa los datos e inténtalo de nuevo."
+                                }
+                            }
+                        } catch (e: Exception) {
+                            mensaje = "Error al guardar el ticket: ${e.localizedMessage ?: "Error desconocido"}"
+                        } finally {
+                            guardando = false
                         }
                     }
                 }
@@ -691,7 +881,7 @@ fun SeccionCrearTicket(usuarioId: Int, onTicketCreado: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             enabled = !guardando && !subiendoImagen,
         ) {
-            Text(if (guardando) "Creando ticket..." else "Enviar Ticket")
+            Text(if (guardando) "Guardando ticket..." else "Enviar Ticket")
         }
 
         if (mensaje.isNotEmpty()) {

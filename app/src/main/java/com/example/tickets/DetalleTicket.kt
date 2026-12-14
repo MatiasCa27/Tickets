@@ -1,6 +1,7 @@
 package com.example.tickets
 
 import androidx.activity.compose.BackHandler
+import com.example.tickets.offline.Conectividad
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +47,6 @@ import android.widget.Toast
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
-import com.example.tickets.offline.Conectividad
 import com.example.tickets.offline.GestorOffline
 import com.example.tickets.offline.ResultadoEnvio
 

@@ -1,6 +1,7 @@
 package com.example.tickets
 
 import android.app.Activity
+import com.example.tickets.offline.Conectividad
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -71,7 +72,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.tickets.network.RetrofitClient
 import com.example.tickets.network.TicketDTO
-import com.example.tickets.offline.Conectividad
 import com.example.tickets.offline.GestorOffline
 import com.example.tickets.offline.OperacionPendiente
 import com.example.tickets.offline.ResultadoEnvio

@@ -42,6 +42,13 @@ import coil.compose.SubcomposeAsyncImage
 import com.example.tickets.network.RetrofitClient
 import com.example.tickets.network.TicketDTO
 import kotlinx.coroutines.launch
+import android.widget.Toast
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import com.example.tickets.offline.Conectividad
+import com.example.tickets.offline.GestorOffline
+import com.example.tickets.offline.ResultadoEnvio
 
 val ESTADOS_TICKET = listOf("no revisado", "revisado", "en proceso", "resuelto")
 
@@ -61,16 +68,29 @@ fun formatearPrioridadTicket(prioridad: Int?): String = when (prioridad) {
     else -> prioridad.toString()
 }
 
+private fun mensajeSegunResultado(exito: String, resultado: ResultadoEnvio): String = when (resultado) {
+    ResultadoEnvio.ENVIADO -> exito
+    ResultadoEnvio.GUARDADO_PARA_DESPUES ->
+        "Sin conexión: el cambio se guardó y se enviará cuando vuelva internet"
+    ResultadoEnvio.RECHAZADO ->
+        "El servidor rechazó el cambio (es posible que el ticket ya no exista)"
+}
+
 @Composable
 fun SeccionDetalleTicket(
     ticketInicial: TicketDTO,
     esAdmin: Boolean,
+    usuarioId: Int,
     onTicketActualizado: (TicketDTO) -> Unit,
+    onEliminado: () -> Unit,
     onVolver: () -> Unit,
 ) {
     BackHandler(onBack = onVolver)
 
+    val contexto = LocalContext.current
+    val gestor = remember { GestorOffline.obtener(contexto) }
     val scope = rememberCoroutineScope()
+
     var ticket by remember(ticketInicial.ticketId) { mutableStateOf(ticketInicial) }
     var imagenUrl by remember(ticketInicial.ticketId) { mutableStateOf<String?>(null) }
     var cargandoImagen by remember(ticketInicial.ticketId) { mutableStateOf(true) }
@@ -85,6 +105,38 @@ fun SeccionDetalleTicket(
     var actualizando by remember { mutableStateOf(false) }
     var mensajeGestion by remember { mutableStateOf("") }
     var errorGestion by remember { mutableStateOf("") }
+    var mostrarDialogoEliminar by remember { mutableStateOf(false) }
+    var eliminando by remember { mutableStateOf(false) }
+
+    fun eliminarTicket() {
+        val id = ticket.ticketId ?: return
+        eliminando = true
+        mensajeGestion = ""
+        errorGestion = ""
+        scope.launch {
+            try {
+                if (!Conectividad.hayInternet(contexto)) {
+                    errorGestion = "Se necesita conexión a internet para eliminar un ticket"
+                } else {
+                    val response = RetrofitClient.getTicketsApiService().eliminarTicket(id, usuarioId)
+                    when {
+                        response.isSuccessful || response.code() == 404 -> {
+                            Toast.makeText(contexto, "Ticket eliminado", Toast.LENGTH_SHORT).show()
+                            onEliminado()
+                        }
+                        response.code() == 403 ->
+                            errorGestion = "No tienes permisos de administrador para eliminar tickets"
+                        else ->
+                            errorGestion = "No se pudo eliminar el ticket: HTTP ${response.code()}"
+                    }
+                }
+            } catch (e: Exception) {
+                errorGestion = "No se pudo eliminar el ticket: ${e.localizedMessage}"
+            } finally {
+                eliminando = false
+            }
+        }
+    }
 
     // Cargar imagen desde /api/imagenes/{id}
     LaunchedEffect(ticketInicial.ticketId, ticketInicial.imagenId) {
@@ -115,17 +167,45 @@ fun SeccionDetalleTicket(
             errorGestion = ""
             try {
                 val actualizado = ticketInicial.copy(ticketEstado = "revisado")
-                val respuesta = RetrofitClient.getTicketsApiService().actualizarTicket(id, actualizado)
-                ticket = respuesta
-                estadoSeleccionado = respuesta.ticketEstado?.trim()?.lowercase() ?: "revisado"
-                mensajeGestion = "El ticket pasó automáticamente a estado Revisado"
-                onTicketActualizado(respuesta)
+                val resultado = gestor.encolarActualizacion(actualizado)
+                ticket = actualizado
+                estadoSeleccionado = "revisado"
+                mensajeGestion = mensajeSegunResultado(
+                    "El ticket pasó automáticamente a estado Revisado",
+                    resultado,
+                )
+                onTicketActualizado(actualizado)
             } catch (e: Exception) {
                 errorGestion = "No se pudo marcar automáticamente como revisado: ${e.localizedMessage}"
             } finally {
                 actualizando = false
             }
         }
+    }
+
+    if (mostrarDialogoEliminar) {
+        AlertDialog(
+            onDismissRequest = { mostrarDialogoEliminar = false },
+            title = { Text("Eliminar ticket") },
+            text = {
+                Text("¿Seguro que deseas eliminar \"${ticket.ticketTitulo}\"? Esta acción no se puede deshacer.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        mostrarDialogoEliminar = false
+                        eliminarTicket()
+                    },
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { mostrarDialogoEliminar = false }) {
+                    Text("Cancelar")
+                }
+            },
+        )
     }
 
     Column(
@@ -308,11 +388,13 @@ fun SeccionDetalleTicket(
                                         ticketEstado = estadoSeleccionado,
                                         ticketPrioridad = prioridadSeleccionada,
                                     )
-                                    val respuesta = RetrofitClient.getTicketsApiService()
-                                        .actualizarTicket(id, ticketActualizado)
-                                    ticket = respuesta
-                                    mensajeGestion = "Cambios guardados correctamente"
-                                    onTicketActualizado(respuesta)
+                                    val resultado = gestor.encolarActualizacion(ticketActualizado)
+                                    ticket = ticketActualizado
+                                    mensajeGestion = mensajeSegunResultado(
+                                        "Cambios guardados correctamente",
+                                        resultado,
+                                    )
+                                    onTicketActualizado(ticketActualizado)
                                 } catch (e: Exception) {
                                     errorGestion = "No se pudieron guardar los cambios: ${e.localizedMessage}"
                                 } finally {
@@ -324,6 +406,15 @@ fun SeccionDetalleTicket(
                         enabled = !actualizando && ticket.ticketId != null,
                     ) {
                         Text(if (actualizando) "Guardando..." else "Guardar cambios")
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { mostrarDialogoEliminar = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !actualizando && !eliminando && ticket.ticketId != null,
+                    ) {
+                        Text(if (eliminando) "Eliminando..." else "Eliminar ticket")
                     }
 
                     if (mensajeGestion.isNotEmpty()) {

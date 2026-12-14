@@ -30,6 +30,17 @@ fun crearArchivoFotoTemporal(contexto: Context): Pair<File, Uri> {
     return archivo to uri
 }
 
+fun guardarFotoPendiente(contexto: Context, archivoOrigen: File): File {
+    val carpeta = File(contexto.filesDir, "fotos_pendientes")
+    if (!carpeta.exists() && !carpeta.mkdirs()) {
+        throw IOException("No se pudo crear la carpeta de fotografías pendientes")
+    }
+    val destino = File(carpeta, "pendiente_${UUID.randomUUID()}.jpg")
+    archivoOrigen.copyTo(destino, overwrite = true)
+    archivoOrigen.delete()
+    return destino
+}
+
 fun prepararFotoParaSubida(archivoOrigen: File, maxDimension: Int = 1600): FotoCapturada {
     val opcionesBounds = BitmapFactory.Options().apply {
         inJustDecodeBounds = true

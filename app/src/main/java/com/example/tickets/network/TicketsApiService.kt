@@ -9,6 +9,7 @@ import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Header
 
 interface TicketsApiService {
 
@@ -45,5 +46,5 @@ interface TicketsApiService {
     suspend fun actualizarTicket(@Path("id") id: Int, @Body ticket: TicketDTO): TicketDTO
 
     @DELETE("api/tickets/{id}")
-    suspend fun eliminarTicket(@Path("id") id: Int): Response<Unit>
+    suspend fun eliminarTicket(@Path("id") id: Int, @Header("X-Usuario-Id") usuarioId: Int, ): Response<Unit>
 }

@@ -68,4 +68,10 @@ dependencies {
 
     // Coil for loading ticket images
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // WorkManager para sincronizar tickets pendientes cuando vuelva internet
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+
+    // Pruebas unitarias de corrutinas
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }
